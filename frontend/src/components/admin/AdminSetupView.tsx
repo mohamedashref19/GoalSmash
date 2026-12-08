@@ -8,6 +8,7 @@ import {
   Users,
   Wallet,
   MessageSquarePlus,
+  Medal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAdminSetup } from "./adminSetup/useAdminSetup";
@@ -16,6 +17,7 @@ import { OwnerTab } from "./adminSetup/OwnerTab";
 import { EmployeesTab } from "./adminSetup/EmployeesTab";
 import { VenueTab } from "./adminSetup/VenueTab";
 import { CourtTab } from "./adminSetup/CourtTab";
+import { AcademiesTab } from "./adminSetup/AcademiesTab";
 import { ManageTab } from "./adminSetup/ManageTab";
 import { BlockTab } from "./adminSetup/BlockTab";
 import { AccountsTab } from "./adminSetup/AccountsTab";
@@ -27,6 +29,7 @@ const TABS: { id: TabKey; icon: typeof Users; label: string }[] = [
   { id: "employees", icon: Users, label: "إضافة موظف / مدير" },
   { id: "venue", icon: Building2, label: "إنشاء نادي" },
   { id: "court", icon: Dribbble, label: "إضافة ملعب" },
+  { id: "academies", icon: Medal, label: "الأكاديميات" },
   { id: "manage", icon: Edit, label: "إدارة الملاعب" },
   { id: "requests", icon: MessageSquarePlus, label: "طلبات الملاعب" },
   { id: "block", icon: Lock, label: "إغلاق وصيانة" },
@@ -67,6 +70,7 @@ export function AdminSetupView() {
       {activeTab === "employees" && <EmployeesTab s={s} />}
       {activeTab === "venue" && <VenueTab s={s} />}
       {activeTab === "court" && <CourtTab s={s} />}
+      {activeTab === "academies" && <AcademiesTab s={s} />}
       {activeTab === "manage" && <ManageTab s={s} />}
       {activeTab === "requests" && <RequestsTab s={s} />}
       {activeTab === "block" && <BlockTab s={s} />}

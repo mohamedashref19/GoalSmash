@@ -24,6 +24,7 @@ const paymentRouter = require("./routes/paymentRoutes");
 const adminRouter = require("./routes/adminRoutes");
 const reviewRoutes = require("./routes/reviewRoutes");
 const venueRequestRouter = require("./routes/venueRequestRoutes");
+const academyRouter = require("./routes/academyRoutes");
 
 const app = express();
 
@@ -155,6 +156,7 @@ app.use("/api/v1/payments", paymentRouter);
 app.use("/api/v1/admin", adminRouter);
 app.use("/api/v1/review", reviewRoutes);
 app.use("/api/v1/venue-requests", venueRequestRouter);
+app.use("/api/v1/academies", academyRouter);
 
 // Undefined Routes
 app.all(/(.*)/, (req, res, next) => {

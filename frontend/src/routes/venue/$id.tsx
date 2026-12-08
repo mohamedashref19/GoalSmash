@@ -28,6 +28,8 @@ import {
   Edit,
   MessageSquare,
   Loader2,
+  Medal,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -69,7 +71,10 @@ const MosqueIcon = ({ className }: MosqueIconProps) => (
 import { fetchVenueById } from "@/api/venueApi";
 // @ts-expect-error APIs without TS definitions
 import { fetchBookedSlots, createBooking, fetchMyBookings } from "@/api/bookingApi";
+// @ts-expect-error APIs without TS definitions
+import { fetchPublicAcademies } from "@/api/academyApi";
 import { PaymentModal } from "@/components/venue/PaymentModal";
+import type { PublicAcademy } from "@/components/venue/AcademySubscribeModal";
 // @ts-expect-error APIs without TS definitions
 import { fetchVenueReviews, submitReview, updateReview, deleteReview } from "@/api/reviewApi";
 // @ts-expect-error API has no TypeScript declaration
@@ -109,6 +114,7 @@ interface VenueType {
   ratingsAverage?: number;
   ratingsQuantity?: number;
 }
+
 interface ReviewType {
   _id: string;
   review: string;
@@ -119,6 +125,7 @@ interface ReviewType {
     name: string;
   };
 }
+
 interface BookingResponse {
   startTime: string;
   endTime: string;
@@ -147,6 +154,11 @@ const getImageUrl = (imagePath?: string) => {
   if (imagePath.startsWith("http")) return imagePath;
   return `${BACKEND_URL}${imagePath}`;
 };
+
+const filterActiveVenueCourts = (venueData: VenueType): VenueType => ({
+  ...venueData,
+  courts: (venueData.courts || []).filter((c) => c.status !== "inactive"),
+});
 
 export const Route = createFileRoute("/venue/$id")({
   head: () => ({
@@ -199,6 +211,8 @@ function VenueDetailsPage() {
   const navigate = useNavigate();
 
   const [venue, setVenue] = useState<VenueType | null>(null);
+  const [venueAcademies, setVenueAcademies] = useState<PublicAcademy[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [bookingLoading, setBookingLoading] = useState(false);
@@ -240,7 +254,6 @@ function VenueDetailsPage() {
   const [timeTab, setTimeTab] = useState<"morning" | "evening">("morning");
   const [selectedDuration, setSelectedDuration] = useState<60 | 120>(60);
 
-  // +++ تجميع صور الملعب المختار (أو صورة النادي كاحتياطي) +++
   const galleryImages = useMemo(() => {
     if (selectedCourt?.images && selectedCourt.images.length > 0) {
       return selectedCourt.images;
@@ -254,7 +267,6 @@ function VenueDetailsPage() {
     return [];
   }, [selectedCourt, venue]);
 
-  // إعادة المؤشر للصورة الأولى عند تغيير الملعب المختار
   useEffect(() => {
     setActiveImageIndex(0);
   }, [selectedCourt?._id]);
@@ -262,11 +274,15 @@ function VenueDetailsPage() {
   useEffect(() => {
     const userData = localStorage.getItem("userData") || sessionStorage.getItem("userData");
     if (userData) {
-      const parsedUser = JSON.parse(userData);
-      setCurrentUser({
-        ...parsedUser,
-        _id: parsedUser._id || parsedUser.id,
-      });
+      try {
+        const parsedUser = JSON.parse(userData);
+        setCurrentUser({
+          ...parsedUser,
+          _id: parsedUser._id || parsedUser.id,
+        });
+      } catch {
+        // ignore parse error
+      }
     }
   }, []);
 
@@ -293,29 +309,29 @@ function VenueDetailsPage() {
     try {
       const data = await fetchVenueReviews(venueId);
       setReviews(data);
-    } catch (error) {
-      console.error("خطأ في جلب التقييمات:", error);
+    } catch (err) {
+      console.error("خطأ في جلب التقييمات:", err);
     }
   }, [venueId]);
 
   const getBookingSummary = () => {
-    if (!days || !days[selectedDay]) return { dayText: "", mobileText: "", timeText: "" };
+    const dayObj = days[selectedDay];
+    if (!dayObj) return { dayText: "", mobileText: "", timeText: "" };
     if (!selectedSlot) {
       return {
-        dayText: `${days[selectedDay]!.weekday}، ${days[selectedDay]!.label}`,
+        dayText: `${dayObj.weekday}، ${dayObj.label}`,
         mobileText: "اختار الساعة عشان تكمّل الحجز",
         timeText: "لسه مختارش",
       };
     }
 
     const hourNum = parseInt(selectedSlot.split(":")[0] || "0", 10);
-    const actualDateObj = new Date(days[selectedDay]!.dateObj);
+    const actualDateObj = new Date(dayObj.dateObj);
 
     if (hourNum < openHour) actualDateObj.setDate(actualDateObj.getDate() + 1);
 
     const weekday = actualDateObj.toLocaleDateString("ar-EG", { weekday: "long" });
     const label = actualDateObj.toLocaleDateString("ar-EG", { day: "numeric", month: "long" });
-
     const durationText = selectedDuration === 60 ? "ساعة" : "ساعتين";
 
     return {
@@ -331,11 +347,18 @@ function VenueDetailsPage() {
     const getVenue = async () => {
       try {
         setLoading(true);
-        const data = await fetchVenueById(venueId);
-        if (data.courts)
-          data.courts = data.courts.filter((c: CourtType) => c.status !== "inactive");
-        setVenue(data);
-        if (data.courts && data.courts.length > 0) setSelectedCourt(data.courts[0]);
+        const [rawVenue, academiesData] = await Promise.all([
+          fetchVenueById(venueId),
+          fetchPublicAcademies({ venue: venueId }).catch(() => []),
+        ]);
+
+        const cleanedVenue = filterActiveVenueCourts(rawVenue);
+        setVenue(cleanedVenue);
+        setVenueAcademies(academiesData || []);
+
+        const firstCourt = cleanedVenue.courts?.[0] ?? null;
+        setSelectedCourt(firstCourt);
+
         await loadReviews();
       } catch (err) {
         setError(err as string);
@@ -347,11 +370,12 @@ function VenueDetailsPage() {
   }, [venueId, loadReviews]);
 
   useEffect(() => {
-    if (!selectedCourt) return;
+    const dayObj = days[selectedDay];
+    if (!selectedCourt || !dayObj) return;
     let isMounted = true;
     const fetchBookings = async () => {
       try {
-        const selectedDate = days[selectedDay]!.dateObj;
+        const selectedDate = dayObj.dateObj;
         const year = selectedDate.getFullYear();
         const month = String(selectedDate.getMonth() + 1).padStart(2, "0");
         const day = String(selectedDate.getDate()).padStart(2, "0");
@@ -383,7 +407,7 @@ function VenueDetailsPage() {
         });
 
         setBookedSlots(Array.from(new Set(newBookedSlots)));
-      } catch (err) {
+      } catch {
         setBookedSlots([]);
       } finally {
         setSelectedSlot(null);
@@ -397,7 +421,8 @@ function VenueDetailsPage() {
   }, [selectedCourt, selectedDay, days]);
 
   const slots = useMemo(() => {
-    if (!days || !days[selectedDay] || !days[selectedDay].dateObj || !venue) return [];
+    const dayObj = days[selectedDay];
+    if (!dayObj || !dayObj.dateObj || !venue) return [];
 
     const openHr = parseInt((venue.openTime || "08:00").split(":")[0] ?? "08", 10);
     const closeHr = parseInt((venue.closeTime || "02:00").split(":")[0] ?? "02", 10);
@@ -416,7 +441,7 @@ function VenueDetailsPage() {
     }
 
     const realNow = new Date();
-    const selectedDate = new Date(days[selectedDay].dateObj);
+    const selectedDate = new Date(dayObj.dateObj);
 
     return generatedSlots.map((time) => {
       const hourNum = parseInt(time.split(":")[0] || "0", 10);
@@ -499,12 +524,13 @@ function VenueDetailsPage() {
   }, [selectedDuration, slots, selectedSlot]);
 
   const confirm = async () => {
-    if (!selectedSlot || !selectedCourt || !venue || !days || !days[selectedDay]) return;
+    const dayObj = days[selectedDay];
+    if (!selectedSlot || !selectedCourt || !venue || !dayObj) return;
     setBookingLoading(true);
     try {
       const [hours] = selectedSlot.split(":");
       const hourNum = parseInt(hours || "0", 10);
-      const startDateTime = new Date(days[selectedDay]!.dateObj);
+      const startDateTime = new Date(dayObj.dateObj);
       startDateTime.setHours(hourNum, 0, 0, 0);
       if (hourNum < parseOpenHour(venue.openTime)) {
         startDateTime.setDate(startDateTime.getDate() + 1);
@@ -573,7 +599,7 @@ function VenueDetailsPage() {
       setShowReviewModal(false);
       await loadReviews();
       const updatedVenue = await fetchVenueById(venueId);
-      setVenue(updatedVenue);
+      setVenue(filterActiveVenueCourts(updatedVenue));
     } catch (err) {
       toast.error(err as string);
     } finally {
@@ -588,20 +614,20 @@ function VenueDetailsPage() {
       toast.success("تم مسح التقييم خلاص.");
       await loadReviews();
       const updatedVenue = await fetchVenueById(venueId);
-      setVenue(updatedVenue);
+      setVenue(filterActiveVenueCourts(updatedVenue));
     } catch (err) {
       toast.error(err as string);
     }
   };
 
-  const StarRating = ({ rating, size = 4 }: { rating: number; size?: number }) => {
+  const StarRating = ({ rating }: { rating: number }) => {
     return (
       <div className="flex items-center gap-0.5" dir="ltr">
         {[1, 2, 3, 4, 5].map((star) => (
           <Star
             key={star}
             className={cn(
-              `size-${size}`,
+              "size-4",
               star <= Math.round(rating) ? "fill-warning text-warning" : "text-muted-foreground/30",
             )}
           />
@@ -634,6 +660,7 @@ function VenueDetailsPage() {
       </div>
     );
 
+  const hasCourts = Boolean(venue.courts && venue.courts.length > 0);
   const dummyAmenities = ["مسجد", "موقف سيارات", "غرف تغيير"];
 
   const locationText = [venue.address?.city, venue.address?.area, venue.address?.details]
@@ -641,7 +668,6 @@ function VenueDetailsPage() {
     .join("، ");
 
   const activeLocationUrl = selectedCourt?.locationUrl || venue.locationUrl;
-
   const displayImage = galleryImages[activeImageIndex] || galleryImages[0];
 
   const handlePrevImage = () => {
@@ -654,7 +680,6 @@ function VenueDetailsPage() {
     setActiveImageIndex((prev) => (prev === galleryImages.length - 1 ? 0 : prev + 1));
   };
 
-  // +++ دوال السحب باللمس متوافقة مع اتجاه الـ RTL والأزرار +++
   const handleTouchStart = (e: React.TouchEvent) => {
     setTouchEndX(null);
     setTouchStartX(e.targetTouches[0]?.clientX ?? null);
@@ -670,10 +695,8 @@ function VenueDetailsPage() {
     const minSwipeDistance = 40;
 
     if (distance > minSwipeDistance) {
-      // سحب لليسار -> الصورة السابقة
       handlePrevImage();
     } else if (distance < -minSwipeDistance) {
-      // سحب لليمين -> الصورة التالية
       handleNextImage();
     }
     setTouchStartX(null);
@@ -681,7 +704,13 @@ function VenueDetailsPage() {
   };
 
   return (
-    <div dir="rtl" className="min-h-screen bg-background pb-32 text-foreground lg:pb-0">
+    <div
+      dir="rtl"
+      className={cn(
+        "min-h-screen bg-background text-foreground",
+        hasCourts ? "pb-32 lg:pb-0" : "pb-10",
+      )}
+    >
       <header className="sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
           <button
@@ -694,7 +723,7 @@ function VenueDetailsPage() {
         </div>
       </header>
 
-      {/* معرض صور الملعب التفاعلي يدعم السحب باللمس (Swipe) والأزرار */}
+      {/* معرض صور الملعب التفاعلي */}
       <div className="mx-auto max-w-6xl sm:px-4 sm:pt-4">
         <div
           onTouchStart={handleTouchStart}
@@ -726,7 +755,6 @@ function VenueDetailsPage() {
             </span>
           )}
 
-          {/* عداد الصور وأزرار التقليب لو فيه أكتر من صورة للملعب */}
           {galleryImages.length > 1 && (
             <>
               <span
@@ -754,7 +782,6 @@ function VenueDetailsPage() {
                 <ChevronLeft className="size-5" />
               </button>
 
-              {/* نقاط التنقل السفلية */}
               <div className="absolute bottom-3 inset-x-0 z-10 flex justify-center gap-1.5">
                 {galleryImages.map((_, idx) => (
                   <button
@@ -775,7 +802,6 @@ function VenueDetailsPage() {
         </div>
       </div>
 
-      {/* شريط الصور المصغرة (Thumbnails) يظهر تحت البانر عند وجود أكثر من صورة */}
       {galleryImages.length > 1 && (
         <div className="mx-auto max-w-6xl px-4 pt-3">
           <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
@@ -802,7 +828,12 @@ function VenueDetailsPage() {
         </div>
       )}
 
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 lg:grid-cols-[1fr_320px]">
+      <main
+        className={cn(
+          "mx-auto grid grid-cols-1 gap-6 px-4 py-6",
+          hasCourts ? "max-w-6xl lg:grid-cols-[1fr_320px]" : "max-w-4xl",
+        )}
+      >
         <div className="space-y-6">
           <section className="card-surface space-y-3 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -831,7 +862,6 @@ function VenueDetailsPage() {
               </p>
             )}
 
-            {/* +++ رابط اللوكيشن على الخريطة تحت رقم التليفون مباشرة +++ */}
             {activeLocationUrl && (
               <p className="flex items-center gap-1.5 text-sm font-bold text-primary">
                 <MapPin className="size-4 shrink-0" />
@@ -841,7 +871,7 @@ function VenueDetailsPage() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 hover:underline"
                 >
-                  <span>لوكيشن الملعب على الخريطة</span>
+                  <span>لوكيشن المكان على الخريطة</span>
                   <ExternalLink className="size-3.5" />
                 </a>
               </p>
@@ -865,154 +895,208 @@ function VenueDetailsPage() {
             </div>
           </section>
 
-          {venue.courts && venue.courts.length > 1 && (
-            <section className="card-surface space-y-3 p-5">
-              <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
-                <Trophy className="size-4 text-primary" /> اختار الملعب
+          {/* قسم أكاديميات النادي (يظهر عند وجود أكاديميات مسجلة لهذا النادي) */}
+          {venueAcademies.length > 0 && (
+            <section className="card-surface space-y-4 p-5">
+              <h2 className="flex items-center gap-2 text-sm font-extrabold sm:text-base text-primary">
+                <Medal className="size-5" /> أكاديميات التدريب في {venue.name}
               </h2>
-              <div className="flex gap-2 overflow-x-auto pb-1">
-                {venue.courts.map((c) => (
-                  <button
-                    key={c._id}
-                    onClick={() => {
-                      setSelectedCourt(c);
-                      setSelectedSlot(null);
-                    }}
-                    className={cn(
-                      "flex shrink-0 flex-col items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-bold transition",
-                      selectedCourt?._id === c._id
-                        ? "gradient-primary border-transparent text-primary-foreground"
-                        : "border-border bg-background text-muted-foreground hover:border-primary/40",
-                    )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {venueAcademies.map((ac) => (
+                  <div
+                    key={ac._id}
+                    className="rounded-2xl border border-border bg-surface p-4 flex flex-col justify-between gap-3"
                   >
-                    <span>{c.name}</span>
-                  </button>
+                    <div className="space-y-1.5">
+                      <h3 className="font-extrabold text-sm">{ac.name}</h3>
+                      {ac.scheduleText && (
+                        <p className="text-xs text-muted-foreground font-semibold">
+                          {ac.scheduleText}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        <span className="rounded bg-primary/10 text-primary px-2 py-0.5">
+                          {ac.monthlyPrice} ج.م / شهر
+                        </span>
+                        <span className="rounded bg-info/10 text-info px-2 py-0.5">
+                          {ac.trackingMode === "sessions"
+                            ? `${ac.sessionsPerMonth} حصص`
+                            : `${ac.durationDays} يوم`}
+                        </span>
+                        {ac.siblingOffer?.enabled && ac.siblingOffer.twoSiblingsPrice > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 text-emerald-700 px-2 py-0.5">
+                            <Users className="size-3" /> عرض الإخوات:{" "}
+                            {ac.siblingOffer.twoSiblingsPrice} ج.م
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <Link
+                      to="/academy/$id"
+                      params={{ id: ac._id }}
+                      className="gradient-primary block w-full rounded-xl py-2 text-center text-xs font-extrabold text-primary-foreground transition hover:opacity-95"
+                    >
+                      تفاصيل والاشتراك في الأكاديمية
+                    </Link>
+                  </div>
                 ))}
               </div>
             </section>
           )}
 
-          <section className="card-surface space-y-3 p-5">
-            <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
-              <CalendarDays className="size-4 text-primary" /> اختار اليوم
-            </h2>
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {days.map((d) => {
-                const isWorkingDay = venue.workingDays
-                  ? venue.workingDays.includes(d.dateObj.getDay())
-                  : true;
-                return (
+          {/* أقسام حجز الملاعب (تظهر فقط لو النادي يملك ملاعب نشطة) */}
+          {hasCourts && (
+            <>
+              {venue.courts && venue.courts.length > 1 && (
+                <section className="card-surface space-y-3 p-5">
+                  <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
+                    <Trophy className="size-4 text-primary" /> اختار الملعب
+                  </h2>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {venue.courts.map((c) => (
+                      <button
+                        key={c._id}
+                        onClick={() => {
+                          setSelectedCourt(c);
+                          setSelectedSlot(null);
+                        }}
+                        className={cn(
+                          "flex shrink-0 flex-col items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-bold transition",
+                          selectedCourt?._id === c._id
+                            ? "gradient-primary border-transparent text-primary-foreground"
+                            : "border-border bg-background text-muted-foreground hover:border-primary/40",
+                        )}
+                      >
+                        <span>{c.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <section className="card-surface space-y-3 p-5">
+                <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
+                  <CalendarDays className="size-4 text-primary" /> اختار اليوم
+                </h2>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {days.map((d) => {
+                    const isWorkingDay = venue.workingDays
+                      ? venue.workingDays.includes(d.dateObj.getDay())
+                      : true;
+                    return (
+                      <button
+                        key={d.index}
+                        disabled={!isWorkingDay}
+                        onClick={() => {
+                          setSelectedDay(d.index);
+                          setSelectedSlot(null);
+                        }}
+                        className={cn(
+                          "flex w-20 shrink-0 flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-xs transition",
+                          !isWorkingDay
+                            ? "opacity-40 cursor-not-allowed bg-muted"
+                            : selectedDay === d.index
+                              ? "gradient-primary border-transparent text-primary-foreground"
+                              : "border-border bg-background text-muted-foreground hover:border-primary/40",
+                        )}
+                      >
+                        <span className="font-bold">{d.weekday}</span>
+                        <span className="text-[11px] opacity-80">{d.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="card-surface space-y-3 p-5">
+                <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
+                  <Hourglass className="size-4 text-primary" /> اختار المدة
+                </h2>
+                <div className="flex gap-2">
+                  {[
+                    { value: 60, label: "ساعة" },
+                    { value: 120, label: "ساعتين" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      onClick={() => setSelectedDuration(opt.value as 60 | 120)}
+                      className={cn(
+                        "flex-1 py-2 rounded-xl border text-sm font-bold transition",
+                        selectedDuration === opt.value
+                          ? "gradient-primary border-transparent text-primary-foreground"
+                          : "border-border bg-background text-muted-foreground hover:border-primary/40",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="card-surface space-y-3 p-5">
+                <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
+                  <Clock className="size-4 text-primary" /> اختار الساعة
+                </h2>
+                <div className="mb-4 flex gap-2 rounded-xl border border-border bg-muted/50 p-1">
                   <button
-                    key={d.index}
-                    disabled={!isWorkingDay}
                     onClick={() => {
-                      setSelectedDay(d.index);
+                      setTimeTab("morning");
                       setSelectedSlot(null);
                     }}
                     className={cn(
-                      "flex w-20 shrink-0 flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-xs transition",
-                      !isWorkingDay
-                        ? "opacity-40 cursor-not-allowed bg-muted"
-                        : selectedDay === d.index
-                          ? "gradient-primary border-transparent text-primary-foreground"
-                          : "border-border bg-background text-muted-foreground hover:border-primary/40",
+                      "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-bold transition",
+                      timeTab === "morning"
+                        ? "bg-background text-primary shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    <span className="font-bold">{d.weekday}</span>
-                    <span className="text-[11px] opacity-80">{d.label}</span>
+                    <Sun className="h-4 w-4" />
+                    الصباح
                   </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="card-surface space-y-3 p-5">
-            <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
-              <Hourglass className="size-4 text-primary" /> اختار المدة
-            </h2>
-            <div className="flex gap-2">
-              {[
-                { value: 60, label: "ساعة" },
-                { value: 120, label: "ساعتين" },
-              ].map((opt) => (
-                <button
-                  key={opt.value}
-                  onClick={() => setSelectedDuration(opt.value as 60 | 120)}
-                  className={cn(
-                    "flex-1 py-2 rounded-xl border text-sm font-bold transition",
-                    selectedDuration === opt.value
-                      ? "gradient-primary border-transparent text-primary-foreground"
-                      : "border-border bg-background text-muted-foreground hover:border-primary/40",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="card-surface space-y-3 p-5">
-            <h2 className="flex items-center gap-2 text-sm font-bold sm:text-base">
-              <Clock className="size-4 text-primary" /> اختار الساعة
-            </h2>
-            <div className="mb-4 flex gap-2 rounded-xl border border-border bg-muted/50 p-1">
-              <button
-                onClick={() => {
-                  setTimeTab("morning");
-                  setSelectedSlot(null);
-                }}
-                className={cn(
-                  "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-bold transition",
-                  timeTab === "morning"
-                    ? "bg-background text-primary shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Sun className="h-4 w-4" />
-                الصباح
-              </button>
-              <button
-                onClick={() => {
-                  setTimeTab("evening");
-                  setSelectedSlot(null);
-                }}
-                className={cn(
-                  "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-bold transition",
-                  timeTab === "evening"
-                    ? "bg-background text-primary shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Moon className="h-4 w-4" />
-                المساء
-              </button>
-            </div>
-            {slots.length > 0 ? (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {slots.map((s) => (
                   <button
-                    key={s.time}
-                    disabled={s.booked}
-                    onClick={() => setSelectedSlot(s.time)}
+                    onClick={() => {
+                      setTimeTab("evening");
+                      setSelectedSlot(null);
+                    }}
                     className={cn(
-                      "rounded-xl border px-3 py-2.5 text-sm font-bold transition",
-                      s.booked
-                        ? "cursor-not-allowed border-border bg-muted text-muted-foreground/60 line-through"
-                        : selectedSlot === s.time
-                          ? "gradient-primary border-transparent text-primary-foreground"
-                          : "border-border bg-background hover:border-primary/40",
+                      "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-bold transition",
+                      timeTab === "evening"
+                        ? "bg-background text-primary shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {s.time}
+                    <Moon className="h-4 w-4" />
+                    المساء
                   </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-center text-sm font-bold text-muted-foreground border border-dashed rounded-xl py-6">
-                مفيش ساعات فاضية في الفترة دي
-              </p>
-            )}
-          </section>
+                </div>
+                {slots.length > 0 ? (
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {slots.map((s) => (
+                      <button
+                        key={s.time}
+                        disabled={s.booked}
+                        onClick={() => setSelectedSlot(s.time)}
+                        className={cn(
+                          "rounded-xl border px-3 py-2.5 text-sm font-bold transition",
+                          s.booked
+                            ? "cursor-not-allowed border-border bg-muted text-muted-foreground/60 line-through"
+                            : selectedSlot === s.time
+                              ? "gradient-primary border-transparent text-primary-foreground"
+                              : "border-border bg-background hover:border-primary/40",
+                        )}
+                      >
+                        {s.time}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-center text-sm font-bold text-muted-foreground border border-dashed rounded-xl py-6">
+                    مفيش ساعات فاضية في الفترة دي
+                  </p>
+                )}
+              </section>
+            </>
+          )}
 
           <section className="card-surface space-y-4 p-5" id="reviews-section">
             <div className="flex items-center justify-between border-b border-border pb-3">
@@ -1069,7 +1153,7 @@ function VenueDetailsPage() {
                           </div>
                         </div>
                         <div className="flex flex-col items-end gap-2">
-                          <StarRating rating={review.rating} size={4} />
+                          <StarRating rating={review.rating} />
                           <div className="flex items-center gap-2">
                             {isOwner && (
                               <button
@@ -1105,72 +1189,125 @@ function VenueDetailsPage() {
           </section>
         </div>
 
-        <aside className="hidden lg:block">
-          <div className="card-surface sticky top-20 space-y-4 p-5">
-            <h2 className="text-sm font-bold">تفاصيل حجزك</h2>
-            <div className="space-y-2 text-sm text-muted-foreground">
-              <p className="flex justify-between">
-                <span>النادي</span>
-                <span className="font-bold text-foreground">{venue.name}</span>
-              </p>
-              <p className="flex justify-between">
-                <span>الملعب</span>
-                <span className="font-bold text-foreground">
-                  {selectedCourt?.name || "لسه مختارش"}
-                </span>
-              </p>
-              <p className="flex justify-between items-center">
-                <span>اليوم</span>
-                <span className="font-bold text-foreground text-left">{summary.dayText}</span>
-              </p>
-              <p className="flex justify-between items-center">
-                <span>الميعاد</span>
-                <span className="font-bold text-foreground text-left" dir="ltr">
-                  {summary.timeText}
-                </span>
-              </p>
-
-              <div className="border-t border-dashed border-border pt-3 mt-2">
+        {hasCourts && (
+          <aside className="hidden lg:block">
+            <div className="card-surface sticky top-20 space-y-4 p-5">
+              <h2 className="text-sm font-bold">تفاصيل حجزك</h2>
+              <div className="space-y-2 text-sm text-muted-foreground">
                 <p className="flex justify-between">
-                  <span>إجمالي الساعة/المدة</span>
+                  <span>النادي</span>
+                  <span className="font-bold text-foreground">{venue.name}</span>
+                </p>
+                <p className="flex justify-between">
+                  <span>الملعب</span>
                   <span className="font-bold text-foreground">
-                    {total > 0 ? `${total} ج.م` : "--"}
+                    {selectedCourt?.name || "لسه مختارش"}
                   </span>
                 </p>
-                {total > 0 && (
-                  <p className="flex justify-between mt-2">
-                    <span className="font-bold text-primary">العربون المطلوب دلوقتي</span>
-                    <span className="font-black text-primary text-lg">{deposit} ج.م</span>
-                  </p>
-                )}
-                {total > 0 && deposit < total && (
-                  <p className="text-[10px] text-muted-foreground mt-1 text-left">
-                    وباقي المبلغ ({total - deposit} ج.م) بتدفعه في الملعب
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="border-t border-border pt-3">
-              <div className="flex items-center justify-between mb-3">
-                <p className="text-xs font-bold text-muted-foreground flex items-center gap-1">
-                  <Wallet className="size-3" /> اختار طريقة الدفع
+                <p className="flex justify-between items-center">
+                  <span>اليوم</span>
+                  <span className="font-bold text-foreground text-left">{summary.dayText}</span>
                 </p>
+                <p className="flex justify-between items-center">
+                  <span>الميعاد</span>
+                  <span className="font-bold text-foreground text-left" dir="ltr">
+                    {summary.timeText}
+                  </span>
+                </p>
+
+                <div className="border-t border-dashed border-border pt-3 mt-2">
+                  <p className="flex justify-between">
+                    <span>إجمالي الساعة/المدة</span>
+                    <span className="font-bold text-foreground">
+                      {total > 0 ? `${total} ج.م` : "--"}
+                    </span>
+                  </p>
+                  {total > 0 && (
+                    <p className="flex justify-between mt-2">
+                      <span className="font-bold text-primary">العربون المطلوب دلوقتي</span>
+                      <span className="font-black text-primary text-lg">{deposit} ج.م</span>
+                    </p>
+                  )}
+                  {total > 0 && deposit < total && (
+                    <p className="text-[10px] text-muted-foreground mt-1 text-left">
+                      وباقي المبلغ ({total - deposit} ج.م) بتدفعه في الملعب
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="border-t border-border pt-3">
+                <div className="flex items-center justify-between mb-3">
+                  <p className="text-xs font-bold text-muted-foreground flex items-center gap-1">
+                    <Wallet className="size-3" /> اختار طريقة الدفع
+                  </p>
+                  <button
+                    onClick={() => setShowInfoModal(true)}
+                    className="text-primary hover:bg-primary/20 transition flex items-center gap-1 text-[11px] font-bold bg-primary/10 px-2 py-1 rounded-md"
+                  >
+                    <Info className="size-3" /> نظام الحجز
+                  </button>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setSelectedPaymentMethod("vodafone_cash")}
+                    className={cn(
+                      "flex-1 py-2 px-2 rounded-lg border text-[11px] font-bold transition",
+                      selectedPaymentMethod === "vodafone_cash"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    محفظة
+                  </button>
+                  <button
+                    onClick={() => setSelectedPaymentMethod("instapay")}
+                    className={cn(
+                      "flex-1 py-2 px-2 rounded-lg border text-[11px] font-bold transition",
+                      selectedPaymentMethod === "instapay"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    إنستا باي
+                  </button>
+                </div>
+              </div>
+              <button
+                onClick={confirm}
+                disabled={!selectedSlot || bookingLoading}
+                className="gradient-primary w-full rounded-xl py-3 text-sm font-bold text-primary-foreground transition disabled:opacity-40"
+              >
+                {bookingLoading ? "ثواني..." : "كمّل وادفع العربون"}
+              </button>
+            </div>
+          </aside>
+        )}
+      </main>
+
+      {hasCourts && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 px-4 py-3 backdrop-blur lg:hidden">
+          <div className="mx-auto flex max-w-6xl flex-col gap-3">
+            <div className="flex flex-col gap-2 w-full border-b border-border pb-2">
+              <div className="flex justify-between items-center px-1">
+                <span className="text-[11px] font-bold text-muted-foreground">
+                  اختار طريقة الدفع
+                </span>
                 <button
                   onClick={() => setShowInfoModal(true)}
                   className="text-primary hover:bg-primary/20 transition flex items-center gap-1 text-[11px] font-bold bg-primary/10 px-2 py-1 rounded-md"
                 >
-                  <Info className="size-3" /> نظام الحجز
+                  <Info className="size-3" /> نظام الحجز والإلغاء
                 </button>
               </div>
-
-              <div className="flex gap-2">
+              <div className="flex gap-2 w-full">
                 <button
                   onClick={() => setSelectedPaymentMethod("vodafone_cash")}
                   className={cn(
-                    "flex-1 py-2 px-2 rounded-lg border text-[11px] font-bold transition",
+                    "flex-1 py-2 px-2 rounded-lg border text-xs font-bold transition",
                     selectedPaymentMethod === "vodafone_cash"
                       ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-muted-foreground",
+                      : "border-border bg-surface text-muted-foreground",
                   )}
                 >
                   محفظة
@@ -1178,88 +1315,41 @@ function VenueDetailsPage() {
                 <button
                   onClick={() => setSelectedPaymentMethod("instapay")}
                   className={cn(
-                    "flex-1 py-2 px-2 rounded-lg border text-[11px] font-bold transition",
+                    "flex-1 py-2 px-2 rounded-lg border text-xs font-bold transition",
                     selectedPaymentMethod === "instapay"
                       ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-muted-foreground",
+                      : "border-border bg-surface text-muted-foreground",
                   )}
                 >
                   إنستا باي
                 </button>
               </div>
             </div>
-            <button
-              onClick={confirm}
-              disabled={!selectedSlot || bookingLoading}
-              className="gradient-primary w-full rounded-xl py-3 text-sm font-bold text-primary-foreground transition disabled:opacity-40"
-            >
-              {bookingLoading ? "ثواني..." : "كمّل وادفع العربون"}
-            </button>
-          </div>
-        </aside>
-      </main>
-
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 px-4 py-3 backdrop-blur lg:hidden">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3">
-          <div className="flex flex-col gap-2 w-full border-b border-border pb-2">
-            <div className="flex justify-between items-center px-1">
-              <span className="text-[11px] font-bold text-muted-foreground">اختار طريقة الدفع</span>
-              <button
-                onClick={() => setShowInfoModal(true)}
-                className="text-primary hover:bg-primary/20 transition flex items-center gap-1 text-[11px] font-bold bg-primary/10 px-2 py-1 rounded-md"
-              >
-                <Info className="size-3" /> نظام الحجز والإلغاء
-              </button>
-            </div>
-            <div className="flex gap-2 w-full">
-              <button
-                onClick={() => setSelectedPaymentMethod("vodafone_cash")}
-                className={cn(
-                  "flex-1 py-2 px-2 rounded-lg border text-xs font-bold transition",
-                  selectedPaymentMethod === "vodafone_cash"
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border bg-surface text-muted-foreground",
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-xs text-muted-foreground">
+                <p>{summary.mobileText}</p>
+                {total > 0 ? (
+                  <div className="flex flex-col mt-1">
+                    <span className="text-[10px] text-muted-foreground opacity-90">
+                      الإجمالي: {total} ج.م
+                    </span>
+                    <span className="text-sm font-black text-primary">العربون: {deposit} ج.م</span>
+                  </div>
+                ) : (
+                  <p className="text-sm font-bold text-primary">--</p>
                 )}
-              >
-                محفظة
-              </button>
+              </div>
               <button
-                onClick={() => setSelectedPaymentMethod("instapay")}
-                className={cn(
-                  "flex-1 py-2 px-2 rounded-lg border text-xs font-bold transition",
-                  selectedPaymentMethod === "instapay"
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border bg-surface text-muted-foreground",
-                )}
+                onClick={confirm}
+                disabled={!selectedSlot || bookingLoading}
+                className="gradient-primary rounded-xl px-5 py-3 text-sm font-bold text-primary-foreground disabled:opacity-40 whitespace-nowrap"
               >
-                إنستا باي
+                {bookingLoading ? "ثواني..." : "ادفع العربون"}
               </button>
             </div>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-muted-foreground">
-              <p>{summary.mobileText}</p>
-              {total > 0 ? (
-                <div className="flex flex-col mt-1">
-                  <span className="text-[10px] text-muted-foreground opacity-90">
-                    الإجمالي: {total} ج.م
-                  </span>
-                  <span className="text-sm font-black text-primary">العربون: {deposit} ج.م</span>
-                </div>
-              ) : (
-                <p className="text-sm font-bold text-primary">--</p>
-              )}
-            </div>
-            <button
-              onClick={confirm}
-              disabled={!selectedSlot || bookingLoading}
-              className="gradient-primary rounded-xl px-5 py-3 text-sm font-bold text-primary-foreground disabled:opacity-40 whitespace-nowrap"
-            >
-              {bookingLoading ? "ثواني..." : "ادفع العربون"}
-            </button>
           </div>
         </div>
-      </div>
+      )}
 
       {showReviewModal && (
         <div
@@ -1412,6 +1502,7 @@ function VenueDetailsPage() {
           navigate({ to: "/my-bookings" });
         }}
       />
+
       <Toaster position="top-center" />
     </div>
   );

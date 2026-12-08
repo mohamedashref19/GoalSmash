@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const { Mutex } = require("async-mutex");
 const Booking = require("../models/bookingModel");
 const Payment = require("../models/paymentModel");
+const AcademyPayment = require("../models/academyPaymentModel");
 const Court = require("../models/courtModel");
 const Venue = require("../models/venueModel");
 const Notification = require("../models/notificationModel");
@@ -69,6 +70,7 @@ const getCourtMutex = (courtId) => {
   return courtMutexes.get(courtId);
 };
 
+// توليد مبلغ فريد بكسور عشوائية غير متعارض مع دفعات الملاعب ولا الأكاديميات
 const generateUniqueAmount = async (baseAmount) => {
   let attempts = 0;
   const maxAttempts = 100;
@@ -78,13 +80,20 @@ const generateUniqueAmount = async (baseAmount) => {
     const fraction = Math.floor(Math.random() * 99 + 1) / 100;
     const expectedAmount = Number((baseAmount + fraction).toFixed(2));
 
-    const exists = await Payment.exists({
-      expectedAmount,
-      status: { $in: ["pending", "pending_verification"] },
-      expiresAt: { $gt: new Date() },
-    });
+    const [existsBookingPay, existsAcademyPay] = await Promise.all([
+      Payment.exists({
+        expectedAmount,
+        status: { $in: ["pending", "pending_verification"] },
+        expiresAt: { $gt: new Date() },
+      }),
+      AcademyPayment.exists({
+        expectedAmount,
+        status: { $in: ["pending", "pending_verification"] },
+        expiresAt: { $gt: new Date() },
+      }),
+    ]);
 
-    if (!exists) {
+    if (!existsBookingPay && !existsAcademyPay) {
       return expectedAmount;
     }
   }
@@ -921,7 +930,6 @@ exports.updatePayment = catchAsync(async (req, res, next) => {
   }
 
   // إنشاء فاتورة كاش جديدة بالمبلغ المتبقي بدلاً من تغيير القديمة
-  // في دالة updatePayment (السطر 725):
   if (deposit !== undefined && deposit > currentDeposit) {
     const difference = deposit - currentDeposit;
     // لو كان العربون السابق 0، فهذه أول دفعة فعلية وتأخذ CASH- لتحسب عمولتها اليوم
@@ -1158,6 +1166,7 @@ exports.deleteBlockSeries = catchAsync(async (req, res, next) => {
     data: null,
   });
 });
+
 // دالة لتأكيد الحجز واستلام الكاش المتبقي عبر مسح الـ QR Code
 exports.confirmViaQRCode = catchAsync(async (req, res, next) => {
   const { bookingId } = req.body;

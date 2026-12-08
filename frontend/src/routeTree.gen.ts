@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminAcademiesRouteImport } from './routes/admin-academies'
 import { Route as AdminCancellationsRouteImport } from './routes/admin-cancellations'
 import { Route as AdminDailyClosingRouteImport } from './routes/admin-daily-closing'
 import { Route as AdminDashboardRouteImport } from './routes/admin-dashboard'
@@ -26,11 +27,17 @@ import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as VerifyOtpRouteImport } from './routes/verify-otp'
+import { Route as AcademyIdRouteImport } from './routes/academy/$id'
 import { Route as VenueIdRouteImport } from './routes/venue/$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminAcademiesRoute = AdminAcademiesRouteImport.update({
+  id: '/admin-academies',
+  path: '/admin-academies',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminCancellationsRoute = AdminCancellationsRouteImport.update({
@@ -113,6 +120,11 @@ const VerifyOtpRoute = VerifyOtpRouteImport.update({
   path: '/verify-otp',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AcademyIdRoute = AcademyIdRouteImport.update({
+  id: '/academy/$id',
+  path: '/academy/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VenueIdRoute = VenueIdRouteImport.update({
   id: '/venue/$id',
   path: '/venue/$id',
@@ -121,6 +133,7 @@ const VenueIdRoute = VenueIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin-academies': typeof AdminAcademiesRoute
   '/admin-cancellations': typeof AdminCancellationsRoute
   '/admin-daily-closing': typeof AdminDailyClosingRoute
   '/admin-dashboard': typeof AdminDashboardRoute
@@ -137,10 +150,12 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/verify-otp': typeof VerifyOtpRoute
+  '/academy/$id': typeof AcademyIdRoute
   '/venue/$id': typeof VenueIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin-academies': typeof AdminAcademiesRoute
   '/admin-cancellations': typeof AdminCancellationsRoute
   '/admin-daily-closing': typeof AdminDailyClosingRoute
   '/admin-dashboard': typeof AdminDashboardRoute
@@ -157,11 +172,13 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/verify-otp': typeof VerifyOtpRoute
+  '/academy/$id': typeof AcademyIdRoute
   '/venue/$id': typeof VenueIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin-academies': typeof AdminAcademiesRoute
   '/admin-cancellations': typeof AdminCancellationsRoute
   '/admin-daily-closing': typeof AdminDailyClosingRoute
   '/admin-dashboard': typeof AdminDashboardRoute
@@ -178,12 +195,14 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/verify-otp': typeof VerifyOtpRoute
+  '/academy/$id': typeof AcademyIdRoute
   '/venue/$id': typeof VenueIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin-academies'
     | '/admin-cancellations'
     | '/admin-daily-closing'
     | '/admin-dashboard'
@@ -200,10 +219,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/verify-otp'
+    | '/academy/$id'
     | '/venue/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin-academies'
     | '/admin-cancellations'
     | '/admin-daily-closing'
     | '/admin-dashboard'
@@ -220,10 +241,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/verify-otp'
+    | '/academy/$id'
     | '/venue/$id'
   id:
     | '__root__'
     | '/'
+    | '/admin-academies'
     | '/admin-cancellations'
     | '/admin-daily-closing'
     | '/admin-dashboard'
@@ -240,11 +263,13 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/verify-otp'
+    | '/academy/$id'
     | '/venue/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminAcademiesRoute: typeof AdminAcademiesRoute
   AdminCancellationsRoute: typeof AdminCancellationsRoute
   AdminDailyClosingRoute: typeof AdminDailyClosingRoute
   AdminDashboardRoute: typeof AdminDashboardRoute
@@ -261,6 +286,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
   VerifyOtpRoute: typeof VerifyOtpRoute
+  AcademyIdRoute: typeof AcademyIdRoute
   VenueIdRoute: typeof VenueIdRoute
 }
 
@@ -271,6 +297,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin-academies': {
+      id: '/admin-academies'
+      path: '/admin-academies'
+      fullPath: '/admin-academies'
+      preLoaderRoute: typeof AdminAcademiesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin-cancellations': {
@@ -385,6 +418,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VerifyOtpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/academy/$id': {
+      id: '/academy/$id'
+      path: '/academy/$id'
+      fullPath: '/academy/$id'
+      preLoaderRoute: typeof AcademyIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/venue/$id': {
       id: '/venue/$id'
       path: '/venue/$id'
@@ -397,6 +437,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminAcademiesRoute: AdminAcademiesRoute,
   AdminCancellationsRoute: AdminCancellationsRoute,
   AdminDailyClosingRoute: AdminDailyClosingRoute,
   AdminDashboardRoute: AdminDashboardRoute,
@@ -413,6 +454,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
   VerifyOtpRoute: VerifyOtpRoute,
+  AcademyIdRoute: AcademyIdRoute,
   VenueIdRoute: VenueIdRoute,
 }
 export const routeTree = rootRouteImport

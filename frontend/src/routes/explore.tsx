@@ -18,21 +18,26 @@ import {
   Dumbbell,
   Building2,
   Plus,
+  Medal,
 } from "lucide-react";
 import { requireRole, RoleGuard } from "../components/RoleGuard";
 
 import { Header } from "@/components/venue/Header";
 import { SuggestVenueModal } from "@/components/venue/SuggestVenueModal";
+import type { PublicAcademy } from "@/components/venue/AcademySubscribeModal";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 // @ts-expect-error - venueApi module type definitions not available
 import { fetchAllVenues } from "@/api/venueApi";
+// @ts-expect-error - academyApi module type definitions not available
+import { fetchPublicAcademies } from "@/api/academyApi";
 // @ts-expect-error API has no TypeScript declaration
 import { BACKEND_URL } from "@/api/axiosConfig";
 
 interface CourtType {
   _id: string;
   sportType: string;
+  status?: string;
   priceMorning?: number;
   priceEvening?: number;
   pricePerHour?: number;
@@ -55,6 +60,16 @@ const getImageUrl = (imagePath?: string) => {
   if (!imagePath) return "/default-placeholder.png";
   if (imagePath.startsWith("http")) return imagePath;
   return `${BACKEND_URL}${imagePath}`;
+};
+
+const ACADEMY_SPORT_LABELS: Record<string, string> = {
+  football: "كرة قدم",
+  padel: "بادل",
+  swimming: "سباحة",
+  basketball: "كرة سلة",
+  tennis: "تنس",
+  fitness: "لياقة بدنية",
+  other: "رياضة",
 };
 
 export const Route = createFileRoute("/explore")({
@@ -112,7 +127,7 @@ function CustomerMobileMenu({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
-function PromoSlider() {
+function PromoSlider({ onOpenAcademies }: { onOpenAcademies: () => void }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [touchStartX, setTouchStartX] = useState(0);
   const [touchEndX, setTouchEndX] = useState(0);
@@ -127,6 +142,7 @@ function PromoSlider() {
       bg: "bg-slate-900",
       accent: "text-warning",
       Icon: Trophy,
+      clickable: false,
     },
     {
       id: 2,
@@ -136,6 +152,7 @@ function PromoSlider() {
       bg: "bg-emerald-950",
       accent: "text-emerald-400",
       Icon: Users,
+      clickable: false,
     },
     {
       id: 3,
@@ -145,6 +162,7 @@ function PromoSlider() {
       bg: "bg-indigo-950",
       accent: "text-indigo-400",
       Icon: Target,
+      clickable: true,
     },
     {
       id: 4,
@@ -154,6 +172,7 @@ function PromoSlider() {
       bg: "bg-rose-950",
       accent: "text-rose-400",
       Icon: ShoppingBag,
+      clickable: false,
     },
     {
       id: 5,
@@ -163,6 +182,7 @@ function PromoSlider() {
       bg: "bg-amber-950",
       accent: "text-amber-400",
       Icon: Dumbbell,
+      clickable: false,
     },
   ];
 
@@ -205,13 +225,22 @@ function PromoSlider() {
         {slides.map((slide) => (
           <div
             key={slide.id}
+            onClick={() => {
+              if (slide.clickable) onOpenAcademies();
+            }}
             className={cn(
               "w-full flex-shrink-0 relative h-48 sm:h-56 flex items-center p-5 sm:p-8 overflow-hidden",
               slide.bg,
+              slide.clickable && "cursor-pointer",
             )}
           >
             <div className="absolute inset-0 opacity-20 pointer-events-none bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-white/10 to-transparent" />
-            <div className="absolute bottom-0 right-0 bg-warning text-black px-4 py-1.5 sm:px-6 sm:py-2 rounded-tl-2xl font-bold text-xs sm:text-sm z-20 shadow-md">
+            <div
+              className={cn(
+                "absolute bottom-0 right-0 px-4 py-1.5 sm:px-6 sm:py-2 rounded-tl-2xl font-bold text-xs sm:text-sm z-20 shadow-md",
+                slide.clickable ? "bg-success text-white" : "bg-warning text-black",
+              )}
+            >
               {slide.badge}
             </div>
             <div className="relative z-10 flex flex-1 items-center justify-between">
@@ -259,8 +288,108 @@ function PromoSlider() {
   );
 }
 
+function AcademyCard({ academy }: { academy: PublicAcademy }) {
+  return (
+    <div className="card-surface group flex flex-col overflow-hidden transition-all hover:shadow-md">
+      <Link
+        to="/academy/$id"
+        params={{ id: academy._id }}
+        className="relative block h-48 w-full bg-muted overflow-hidden"
+      >
+        {academy.image || academy.venue?.image ? (
+          <img
+            src={getImageUrl(academy.image || academy.venue?.image)}
+            alt={academy.name}
+            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+          />
+        ) : (
+          <div className="absolute inset-0 bg-gradient-to-br from-indigo-700/80 to-primary/80 flex items-center justify-center">
+            <Medal className="size-16 text-white/40" />
+          </div>
+        )}
+
+        <div className="absolute right-3 top-3 rounded-lg bg-background/90 px-2.5 py-1 text-[11px] font-extrabold text-primary backdrop-blur">
+          {ACADEMY_SPORT_LABELS[academy.sportType] || academy.sportType}
+        </div>
+
+        {academy.siblingOffer?.enabled && academy.siblingOffer.twoSiblingsPrice > 0 && (
+          <div className="absolute left-3 top-3 flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white shadow">
+            <Users className="size-3.5" /> عرض الإخوات
+          </div>
+        )}
+      </Link>
+
+      <div className="flex flex-1 flex-col p-4">
+        <Link
+          to="/academy/$id"
+          params={{ id: academy._id }}
+          className="transition-colors hover:text-primary"
+        >
+          <h3 className="font-display text-lg font-extrabold">{academy.name}</h3>
+        </Link>
+
+        <div className="mt-1 flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <span className="truncate">
+            {academy.venue?.name}
+            {academy.venue?.address?.area ? ` • ${academy.venue.address.area}` : ""}
+          </span>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] font-bold">
+          <span className="rounded-md bg-info/10 px-2 py-0.5 text-info">
+            {academy.trackingMode === "sessions"
+              ? `${academy.sessionsPerMonth} حصص`
+              : `${academy.durationDays} يوم`}
+          </span>
+          {academy.ageGroup && (
+            <span className="rounded-md bg-muted px-2 py-0.5 text-muted-foreground">
+              {academy.ageGroup}
+            </span>
+          )}
+          <span className="rounded-md bg-muted px-2 py-0.5 text-muted-foreground">
+            {academy.paymentMode === "full" ? "دفع كامل أونلاين" : "متاح دفع عربون"}
+          </span>
+        </div>
+
+        {academy.scheduleText && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <CalendarDays className="size-3.5 shrink-0 text-primary" />
+            <span className="truncate">{academy.scheduleText}</span>
+          </p>
+        )}
+
+        {academy.siblingOffer?.enabled && academy.siblingOffer.twoSiblingsPrice > 0 && (
+          <p className="mt-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400">
+            خصم الإخوات: {academy.siblingOffer.twoSiblingsPrice} ج.م للاثنين بدلاً من{" "}
+            {academy.monthlyPrice * 2} ج.م
+          </p>
+        )}
+
+        <div className="mt-4 mt-auto flex items-end justify-between border-t pt-4">
+          <div>
+            <p className="text-xs font-semibold text-muted-foreground">الاشتراك الشهري</p>
+            <p className="font-display text-lg font-bold text-primary">
+              {academy.monthlyPrice} ج
+              <span className="text-sm font-normal text-muted-foreground"> / شهر</span>
+            </p>
+          </div>
+          <Link
+            to="/academy/$id"
+            params={{ id: academy._id }}
+            className="gradient-primary rounded-xl px-4 py-2 text-sm font-extrabold text-primary-foreground shadow-sm transition hover:opacity-95"
+          >
+            اشترك الآن
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ExplorePage() {
   const [venues, setVenues] = useState<VenueType[]>([]);
+  const [academies, setAcademies] = useState<PublicAcademy[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -271,22 +400,34 @@ function ExplorePage() {
   const [showSuggestModal, setShowSuggestModal] = useState(false);
 
   useEffect(() => {
-    const getVenues = async () => {
+    const loadExploreData = async () => {
       try {
         setLoading(true);
-        const data = await fetchAllVenues();
-        setVenues(data);
+        const [venuesData, academiesData] = await Promise.all([
+          fetchAllVenues(),
+          fetchPublicAcademies().catch(() => []),
+        ]);
+        setVenues(venuesData || []);
+        setAcademies(academiesData || []);
       } catch (err) {
         setError(err as string);
       } finally {
         setLoading(false);
       }
     };
-    getVenues();
+    loadExploreData();
   }, []);
 
+  const venuesWithCourts = venues.filter(
+    (venue) =>
+      Array.isArray(venue.courts) && venue.courts.some((court) => court.status !== "inactive"),
+  );
+
   const uniqueAreas = Array.from(
-    new Set(venues.map((venue) => venue.address?.area).filter(Boolean)),
+    new Set([
+      ...venuesWithCourts.map((venue) => venue.address?.area).filter(Boolean),
+      ...academies.map((ac) => ac.venue?.address?.area).filter(Boolean),
+    ]),
   ) as string[];
 
   const sportTypeLabels: Record<string, string> = {
@@ -297,28 +438,38 @@ function ExplorePage() {
 
   const uniqueSports = Array.from(
     new Set(
-      venues.flatMap((venue) =>
-        (venue.courts || []).map((court) => court.sportType).filter(Boolean),
+      venuesWithCourts.flatMap((venue) =>
+        (venue.courts || [])
+          .filter((court) => court.status !== "inactive")
+          .map((court) => court.sportType)
+          .filter(Boolean),
       ),
     ),
   ) as string[];
 
   const dynamicFilters = [
     { id: "all", label: "كل الملاعب" },
+    { id: "academies", label: `أكاديميات${academies.length > 0 ? ` (${academies.length})` : ""}` },
     ...uniqueSports.map((sport) => ({
       id: sport,
       label: sportTypeLabels[sport] || sport,
     })),
   ];
 
-  const filteredVenues = venues.filter((venue) => {
+  const filteredVenues = venuesWithCourts.filter((venue) => {
     const matchesSearch = searchQuery === "" || venue.address?.area === searchQuery;
     let matchesFilter = true;
-    if (activeFilter !== "all" && venue.courts && venue.courts.length > 0) {
-      matchesFilter = venue.courts.some((court: CourtType) => court.sportType === activeFilter);
+    if (activeFilter !== "all" && activeFilter !== "academies") {
+      matchesFilter = (venue.courts || []).some(
+        (court: CourtType) => court.status !== "inactive" && court.sportType === activeFilter,
+      );
     }
     return matchesSearch && matchesFilter;
   });
+
+  const filteredAcademies = academies.filter(
+    (ac) => searchQuery === "" || ac.venue?.address?.area === searchQuery,
+  );
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-background text-foreground overflow-x-hidden">
@@ -326,7 +477,7 @@ function ExplorePage() {
       <Header title="اختار ملعبك" onMenu={() => setIsMobileMenuOpen(true)} />
 
       <main className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6 lg:p-8">
-        <PromoSlider />
+        <PromoSlider onOpenAcademies={() => setActiveFilter("academies")} />
 
         <div className="sticky top-[68px] z-20 -mx-4 mb-6 bg-background/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:py-0 sm:backdrop-blur-none">
           <div className="relative mb-4">
@@ -365,11 +516,12 @@ function ExplorePage() {
               <button
                 key={filter.id}
                 onClick={() => setActiveFilter(filter.id)}
-                className={`whitespace-nowrap rounded-full px-5 py-2 text-sm font-bold transition-colors ${
+                className={cn(
+                  "whitespace-nowrap rounded-full px-5 py-2 text-sm font-bold transition-colors",
                   activeFilter === filter.id
                     ? "bg-primary text-primary-foreground"
-                    : "bg-card text-muted-foreground hover:bg-muted"
-                }`}
+                    : "bg-card text-muted-foreground hover:bg-muted",
+                )}
               >
                 {filter.label}
               </button>
@@ -380,7 +532,7 @@ function ExplorePage() {
         {loading && (
           <div className="grid place-items-center py-20 text-muted-foreground">
             <Clock className="h-8 w-8 animate-spin" />
-            <p className="mt-4 font-semibold">بنجهّزلك الملاعب المتاحة...</p>
+            <p className="mt-4 font-semibold">بنجهّزلك الملاعب والأكاديميات المتاحة...</p>
           </div>
         )}
 
@@ -391,7 +543,32 @@ function ExplorePage() {
           </div>
         )}
 
-        {!loading && !error && (
+        {!loading && !error && activeFilter === "academies" && (
+          <>
+            {filteredAcademies.length === 0 ? (
+              <div className="grid place-items-center rounded-2xl border border-dashed p-12 text-center text-muted-foreground">
+                <Medal className="h-12 w-12 opacity-20" />
+                <p className="mt-4 font-semibold">لا توجد أكاديميات متاحة بهذه المواصفات حالياً</p>
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="mt-4 rounded-xl border border-border bg-card px-4 py-2 text-xs font-bold text-foreground hover:bg-muted"
+                  >
+                    عرض كل الأكاديميات
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {filteredAcademies.map((academy) => (
+                  <AcademyCard key={academy._id} academy={academy} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {!loading && !error && activeFilter !== "academies" && (
           <>
             {filteredVenues.length === 0 ? (
               <div className="grid place-items-center rounded-2xl border border-dashed p-12 text-center text-muted-foreground">
@@ -419,14 +596,13 @@ function ExplorePage() {
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {filteredVenues.map((venue) => {
                   let minPrice = Infinity;
-                  if (venue.courts && venue.courts.length > 0) {
-                    venue.courts.forEach((court) => {
-                      const morning = court.priceMorning || court.pricePerHour || Infinity;
-                      const evening = court.priceEvening || court.pricePerHour || Infinity;
-                      const courtMin = Math.min(morning, evening);
-                      if (courtMin < minPrice) minPrice = courtMin;
-                    });
-                  }
+                  const activeCourts = (venue.courts || []).filter((c) => c.status !== "inactive");
+                  activeCourts.forEach((court) => {
+                    const morning = court.priceMorning || court.pricePerHour || Infinity;
+                    const evening = court.priceEvening || court.pricePerHour || Infinity;
+                    const courtMin = Math.min(morning, evening);
+                    if (courtMin < minPrice) minPrice = courtMin;
+                  });
 
                   return (
                     <div
@@ -493,6 +669,29 @@ function ExplorePage() {
                   );
                 })}
               </div>
+            )}
+
+            {/* قسم الأكاديميات في الصفحة الرئيسية عند اختيار "كل الملاعب" */}
+            {activeFilter === "all" && filteredAcademies.length > 0 && (
+              <section className="mt-10 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-xl font-extrabold flex items-center gap-2">
+                    <Medal className="size-6 text-primary" /> أكاديميات التدريب المتاحة
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveFilter("academies")}
+                    className="text-xs font-extrabold text-primary hover:underline"
+                  >
+                    عرض الكل ({filteredAcademies.length})
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {filteredAcademies.slice(0, 3).map((academy) => (
+                    <AcademyCard key={academy._id} academy={academy} />
+                  ))}
+                </div>
+              </section>
             )}
 
             {/* كارت أسفل صفحة الملاعب لدعوة اللاعبين وأصحاب الملاعب لإضافة ملاعبهم */}

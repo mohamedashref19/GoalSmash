@@ -7,15 +7,33 @@ import {
   FileText,
   Star,
   ScanLine,
+  Medal,
+  Users,
+  UserCheck,
+  Banknote,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type ViewKey =
-  "overview" | "schedule" | "payments" | "reports" | "reviews" | "scanner" | "settings";
+  | "overview"
+  | "schedule"
+  | "academies"
+  | "academy_players"
+  | "academy_coaches"
+  | "academy_finances"
+  | "payments"
+  | "reports"
+  | "reviews"
+  | "scanner"
+  | "settings";
 
 const navItems = [
   { key: "overview" as ViewKey, label: "نظرة عامة", icon: LayoutDashboard },
   { key: "schedule" as ViewKey, label: "جدول الحجوزات", icon: CalendarDays },
+  { key: "academies" as ViewKey, label: "الأكاديميات", icon: Medal },
+  { key: "academy_players" as ViewKey, label: "جدول اللاعيبة", icon: Users },
+  { key: "academy_coaches" as ViewKey, label: "المدربين", icon: UserCheck },
+  { key: "academy_finances" as ViewKey, label: "ماليات الأكاديمية", icon: Banknote },
   { key: "scanner" as ViewKey, label: "مسح تذكرة (QR)", icon: ScanLine },
   { key: "payments" as ViewKey, label: "المدفوعات", icon: Wallet },
   { key: "reports" as ViewKey, label: "التقارير", icon: FileText },
@@ -26,14 +44,26 @@ const navItems = [
 type Props = {
   activeView: ViewKey;
   venueId?: string;
+  allowedViews?: ViewKey[];
+  isAcademyOnly?: boolean;
   onNavigate: (view: ViewKey) => void;
   onClose?: () => void;
 };
 
-export function SidebarContent({ activeView, onNavigate, onClose }: Props) {
+export function SidebarContent({
+  activeView,
+  allowedViews,
+  isAcademyOnly,
+  onNavigate,
+  onClose,
+}: Props) {
+  const visibleItems = allowedViews
+    ? navItems.filter((item) => allowedViews.includes(item.key))
+    : navItems;
+
   return (
     <div className="flex h-full flex-col gap-6 bg-card p-5">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 shrink-0">
         <div className="flex min-w-0 items-center gap-3">
           <img
             src="/logo.png"
@@ -45,7 +75,9 @@ export function SidebarContent({ activeView, onNavigate, onClose }: Props) {
           />
           <div className="min-w-0">
             <p className="truncate font-display text-base font-extrabold">Tigi-Hagz</p>
-            <p className="truncate text-xs text-muted-foreground">لوحة إدارة الملعب</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {isAcademyOnly ? "لوحة إدارة الأكاديمية" : "لوحة إدارة الملعب"}
+            </p>
           </div>
         </div>
         {onClose && (
@@ -59,9 +91,10 @@ export function SidebarContent({ activeView, onNavigate, onClose }: Props) {
         )}
       </div>
 
-      <nav className="flex flex-col gap-1">
-        {navItems.map(({ key, label, icon: Icon }) => {
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto scrollbar-hide">
+        {visibleItems.map(({ key, label, icon: Icon }) => {
           const active = key === activeView;
+          const displayLabel = key === "academies" && isAcademyOnly ? "الأكاديمية والحضور" : label;
           return (
             <button
               key={key}
@@ -74,7 +107,7 @@ export function SidebarContent({ activeView, onNavigate, onClose }: Props) {
               )}
             >
               <Icon className="h-[18px] w-[18px] shrink-0" />
-              <span className="truncate">{label}</span>
+              <span className="truncate">{displayLabel}</span>
             </button>
           );
         })}

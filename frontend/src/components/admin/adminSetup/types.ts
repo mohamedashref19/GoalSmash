@@ -97,11 +97,44 @@ export interface VenueRequest {
   createdAt: string;
 }
 
+export interface Academy {
+  _id: string;
+  name: string;
+  venue: { _id: string; name: string; address?: { area?: string; city?: string } };
+  sportType: string;
+  description?: string;
+  ageGroup?: string;
+  minAge?: number | null;
+  maxAge?: number | null;
+  scheduleText?: string;
+  trainingDays?: number[];
+  image?: string;
+  images?: string[];
+  monthlyPrice: number;
+  paymentMode: "full" | "deposit";
+  depositType: "percentage" | "fixed";
+  depositValue: number;
+  commissionType: "percentage" | "fixed";
+  commissionValue: number;
+  trackingMode: "days" | "sessions";
+  durationDays: number;
+  sessionsPerMonth: number;
+  siblingOffer?: {
+    enabled: boolean;
+    twoSiblingsPrice: number;
+    extraSiblingPrice: number;
+    requireProofImage: boolean;
+  };
+  isActive: boolean;
+  createdAt: string;
+}
+
 export type TabKey =
   | "owner"
   | "employees"
   | "venue"
   | "court"
+  | "academies"
   | "manage"
   | "block"
   | "customers"

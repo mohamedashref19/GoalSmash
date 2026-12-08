@@ -12,6 +12,8 @@ const AppError = require("../utils/appError");
 const { emitToUser } = require("../utils/socketEmit");
 const PaymentAccount = require("../models/paymentAccountModel");
 const CourtBlock = require("../models/courtBlockModel");
+const AcademyPayment = require("../models/academyPaymentModel");
+const AcademySubscription = require("../models/academySubscriptionModel");
 const { getCairoCalendarDayRange } = require("../utils/accountingDay");
 
 const idOf = (v) => ((v && v._id) || v)?.toString();
@@ -129,8 +131,12 @@ exports.receivePaymentSms = catchAsync(async (req, res, next) => {
       ? new Date(receivedAt)
       : new Date();
 
-  const alreadyProcessed = await Payment.findOne({ smsEventId: eventId });
-  if (alreadyProcessed) {
+  // فحص التكرار في الملاعب والأكاديميات معاً
+  const [alreadyProcessed, alreadyAcademyProcessed] = await Promise.all([
+    Payment.findOne({ smsEventId: eventId }),
+    AcademyPayment.findOne({ smsEventId: eventId }),
+  ]);
+  if (alreadyProcessed || alreadyAcademyProcessed) {
     return res
       .status(200)
       .json({ status: "success", message: "تم معالجة هذه الرسالة مسبقاً" });
@@ -154,16 +160,20 @@ exports.receivePaymentSms = catchAsync(async (req, res, next) => {
   }
 
   if (parsedPayment.transactionId) {
-    const existingTransaction = await Payment.findOne({
-      transactionId: parsedPayment.transactionId,
-    });
-    if (existingTransaction) {
+    const [existingTransaction, existingAcademyTransaction] = await Promise.all(
+      [
+        Payment.findOne({ transactionId: parsedPayment.transactionId }),
+        AcademyPayment.findOne({ transactionId: parsedPayment.transactionId }),
+      ],
+    );
+    if (existingTransaction || existingAcademyTransaction) {
       return res
         .status(200)
         .json({ status: "ignored", message: "رقم المعاملة مستخدم بالفعل" });
     }
   }
 
+  // --- أولاً: محاولة المطابقة مع مدفوعات حجوزات الملاعب ---
   let payment;
   try {
     payment = await Payment.findOneAndUpdate(
@@ -201,14 +211,153 @@ exports.receivePaymentSms = catchAsync(async (req, res, next) => {
     throw err;
   }
 
-  if (payment && payment.paymentAccount) {
-    await PaymentAccount.findByIdAndUpdate(payment.paymentAccount, {
-      lastTransferReceivedAt: new Date(),
-      $inc: { totalMoneyCollected: parsedPayment.amount },
-    });
-  }
-
+  // --- ثانياً: إذا لم يطابق حجز ملعب، نطابق مع مدفوعات اشتراكات الأكاديميات ---
   if (!payment) {
+    let academyPayment;
+    try {
+      academyPayment = await AcademyPayment.findOneAndUpdate(
+        {
+          expectedAmount: parsedPayment.amount,
+          method: parsedPayment.method,
+          status: { $in: ["pending", "pending_verification"] },
+          expiresAt: { $gt: new Date() },
+        },
+        {
+          $set: {
+            amountReceived: parsedPayment.amount,
+            senderPhone: parsedPayment.senderPhone || "",
+            senderName: parsedPayment.senderName || "",
+            ...(parsedPayment.transactionId
+              ? { transactionId: parsedPayment.transactionId }
+              : {}),
+            smsEventId: eventId,
+            receivedAt: receivedAtDate,
+            status: "verified",
+            verifiedAt: new Date(),
+            verificationMethod: "sms_auto",
+            rawPaymentData: message,
+            verificationNotes: "تم التأكيد آلياً عبر رسائل البنك",
+          },
+        },
+        { returnDocument: "after", sort: { createdAt: 1 } },
+      );
+    } catch (err) {
+      if (err && err.code === 11000) {
+        return res
+          .status(200)
+          .json({ status: "success", message: "تم معالجة هذه الرسالة مسبقاً" });
+      }
+      throw err;
+    }
+
+    if (academyPayment) {
+      if (academyPayment.paymentAccount) {
+        await PaymentAccount.findByIdAndUpdate(academyPayment.paymentAccount, {
+          lastTransferReceivedAt: new Date(),
+          $inc: { totalMoneyCollected: parsedPayment.amount },
+        });
+      }
+
+      const sub = await AcademySubscription.findOne({
+        _id: academyPayment.subscription,
+        status: "pending_payment",
+      }).populate(["academy", "venue", "user"]);
+
+      if (!sub) {
+        await UnmatchedPayment.create({
+          sender: safeSender,
+          message,
+          amount: parsedPayment.amount,
+          method: parsedPayment.method,
+          senderPhone: parsedPayment.senderPhone,
+          transactionId: parsedPayment.transactionId || eventId,
+          receivedAt: receivedAtDate,
+        });
+        return res.status(200).json({
+          status: "success",
+          message:
+            "اشتراك الأكاديمية لم يعد بانتظار الدفع، تم تسجيل التحويل للمراجعة",
+        });
+      }
+
+      const now = new Date();
+      sub.status = "active";
+      sub.startDate = now;
+      sub.endDate = new Date(
+        now.getTime() + (sub.durationDays || 30) * 24 * 60 * 60 * 1000,
+      );
+      sub.amountPaid = Number(
+        (
+          (sub.amountPaid || 0) + Number(academyPayment.baseAmount || 0)
+        ).toFixed(2),
+      );
+      sub.remainingAmount = Number(
+        Math.max((sub.totalPrice || 0) - sub.amountPaid, 0).toFixed(2),
+      );
+      await sub.save();
+
+      // إشعارات وتحديثات لحظية للعميل والمالك والأدمن
+      try {
+        const io = req.app.get("io");
+        const venueId = idOf(sub.venue);
+
+        if (sub.user) {
+          const userId = idOf(sub.user);
+          const customerNotif = await Notification.create({
+            recipient: userId,
+            title: "تم تفعيل اشتراك الأكاديمية  ✅",
+            message: `تم استلام التحويل وتفعيل اشتراكك في ${sub.academy?.name || "الأكاديمية"} بنادي ${sub.venue?.name || ""}. كارنيه الـ QR جاهز في حجوزاتي.`,
+            type: "booking",
+            relatedId: sub._id,
+          });
+          if (io) {
+            emitToUser(io, userId, `notification-${userId}`, customerNotif);
+            emitToUser(io, userId, `academy-subscription-confirmed-${userId}`, {
+              subscriptionId: sub._id,
+              paymentId: academyPayment._id,
+              academyName: sub.academy?.name,
+              status: "active",
+            });
+          }
+        }
+
+        if (sub.venue?.owner) {
+          const ownerId = idOf(sub.venue.owner);
+          const ownerNotif = await Notification.create({
+            recipient: ownerId,
+            title: "مشترك أكاديمية جديد (تأكيد آلي) 💸",
+            message: `تأكيد آلي (${academyPayment.method}): انضم ${sub.guardianName} (${sub.players.length} لاعب${sub.isSiblingOffer ? " - عرض إخوات" : ""}) إلى ${sub.academy?.name || "الأكاديمية"}.`,
+            type: "booking",
+            relatedId: sub._id,
+          });
+          if (io) {
+            emitToUser(io, ownerId, `notification-${ownerId}`, ownerNotif);
+          }
+        }
+
+        if (io) {
+          io.emit(`academy-update-${venueId}`, {
+            type: "subscription_activated",
+            subscriptionId: sub._id,
+            venueId,
+          });
+          io.emit("admin-academy-update", {
+            type: "subscription_activated",
+            subscriptionId: sub._id,
+            venueId,
+          });
+        }
+      } catch (err) {
+        console.error("خطأ في إرسال إشعارات الأكاديمية (SMS):", err);
+      }
+
+      return res.status(200).json({
+        status: "success",
+        message: "تم تأكيد دفع وتفعيل اشتراك الأكاديمية آلياً بنجاح",
+      });
+    }
+
+    // لم يطابق لا ملعب ولا أكاديمية -> يُسجل كأموال معلقة
     await UnmatchedPayment.create({
       sender: safeSender,
       message: message,
@@ -221,6 +370,14 @@ exports.receivePaymentSms = catchAsync(async (req, res, next) => {
     return res
       .status(200)
       .json({ status: "success", message: "تم تسجيل المعاملة كغير مطابقة" });
+  }
+
+  // --- استكمال مسار حجز الملعب المطابق كما هو ---
+  if (payment.paymentAccount) {
+    await PaymentAccount.findByIdAndUpdate(payment.paymentAccount, {
+      lastTransferReceivedAt: new Date(),
+      $inc: { totalMoneyCollected: parsedPayment.amount },
+    });
   }
 
   const updatedBooking = await Booking.findOneAndUpdate(

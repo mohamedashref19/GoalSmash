@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { LayoutDashboard, Wallet, FileText, Settings, X, ClipboardList } from "lucide-react";
+import { LayoutDashboard, Wallet, FileText, Settings, X, ClipboardList, Medal } from "lucide-react";
 import { XCircle, CalendarDays } from "lucide-react";
 import { Header } from "@/components/venue/Header";
 import { AdminDailyClosingView } from "@/components/admin/AdminDailyClosingView";
@@ -72,6 +72,13 @@ function AdminMobileMenu({ open, onClose }: { open: boolean; onClose: () => void
             <CalendarDays className="h-5 w-5" /> جدول الأندية
           </Link>
           <Link
+            to="/admin-academies"
+            onClick={onClose}
+            className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition-colors hover:bg-primary/10 hover:text-primary [&.active]:bg-primary/10 [&.active]:text-primary text-muted-foreground"
+          >
+            <Medal className="h-5 w-5" /> الأكاديميات
+          </Link>
+          <Link
             to="/admin-reports"
             onClick={onClose}
             className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition-colors hover:bg-primary/10 hover:text-primary [&.active]:bg-primary/10 [&.active]:text-primary text-muted-foreground"
@@ -130,6 +137,12 @@ function AdminDailyClosingPage() {
           className="text-sm font-bold flex items-center gap-2 hover:text-primary transition-colors text-muted-foreground [&.active]:text-primary"
         >
           <CalendarDays className="size-4" /> جدول الأندية
+        </Link>
+        <Link
+          to="/admin-academies"
+          className="text-sm font-bold flex items-center gap-2 hover:text-primary transition-colors text-muted-foreground [&.active]:text-primary"
+        >
+          <Medal className="size-4" /> الأكاديميات
         </Link>
         <Link
           to="/admin-reports"
