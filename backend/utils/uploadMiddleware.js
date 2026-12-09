@@ -164,3 +164,5 @@ exports.processAndUploadPaymentProof = async (req, res, next) => {
     return next(new AppError("حدث خطأ أثناء معالجة إثبات الدفع", 500));
   }
 };
+exports.toWebp = toWebp;
+exports.uploadToR2 = uploadToR2;

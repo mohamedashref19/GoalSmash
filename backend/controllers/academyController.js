@@ -1,4 +1,3 @@
-const fs = require("fs");
 const crypto = require("crypto");
 const multer = require("multer");
 const mongoose = require("mongoose");
@@ -13,6 +12,7 @@ const Notification = require("../models/notificationModel");
 const catchAsync = require("../utils/catchAsync");
 const AppError = require("../utils/appError");
 const { emitToUser } = require("../utils/socketEmit");
+const { toWebp, uploadToR2 } = require("../utils/uploadMiddleware");
 const {
   getTodayCairoDateString,
   getCairoCalendarDayRange,
@@ -32,7 +32,7 @@ const isVenueAuthorized = (user, venueDoc) => {
   return false;
 };
 
-// --- إعدادات رفع الصور (صور الأكاديمية / إثبات الدفع / إثبات القرابة) ---
+// --- إعدادات رفع الصور على Cloudflare R2 (صور الأكاديمية / إثبات الدفع / إثبات القرابة) ---
 const ALLOWED_IMAGE_TYPES = {
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
@@ -40,23 +40,9 @@ const ALLOWED_IMAGE_TYPES = {
   "image/webp": "webp",
 };
 
-const createUploader = (folderName, prefix, maxFiles = 1) => {
-  const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-      const uploadPath = `public/uploads/${folderName}`;
-      if (!fs.existsSync(uploadPath)) {
-        fs.mkdirSync(uploadPath, { recursive: true });
-      }
-      cb(null, uploadPath);
-    },
-    filename: (req, file, cb) => {
-      const ext = ALLOWED_IMAGE_TYPES[file.mimetype];
-      cb(null, `${prefix}-${crypto.randomBytes(12).toString("hex")}.${ext}`);
-    },
-  });
-
-  return multer({
-    storage,
+const createUploader = (maxFiles = 1) =>
+  multer({
+    storage: multer.memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024, files: maxFiles },
     fileFilter: (req, file, cb) =>
       ALLOWED_IMAGE_TYPES[file.mimetype]
@@ -66,9 +52,8 @@ const createUploader = (folderName, prefix, maxFiles = 1) => {
             false,
           ),
   });
-};
 
-const extractUploadedAcademyImages = (req) => {
+const uploadAcademyImagesToR2 = async (req) => {
   const files = [];
   if (req.file) files.push(req.file);
   if (Array.isArray(req.files)) {
@@ -77,33 +62,34 @@ const extractUploadedAcademyImages = (req) => {
     if (Array.isArray(req.files.images)) files.push(...req.files.images);
     if (Array.isArray(req.files.image)) files.push(...req.files.image);
   }
-  return files.map((f) => `/uploads/academies/${f.filename}`);
-};
 
-const discardUpload = (req) => {
-  if (req.file) fs.unlink(req.file.path, () => {});
-  if (Array.isArray(req.files)) {
-    req.files.forEach((f) => fs.unlink(f.path, () => {}));
-  } else if (req.files && typeof req.files === "object") {
-    Object.values(req.files).forEach((arr) => {
-      if (Array.isArray(arr)) {
-        arr.forEach((f) => fs.unlink(f.path, () => {}));
-      }
-    });
+  const uploadedUrls = [];
+  // معالجة الصور واحدة تلو الأخرى حفاظاً على رامات السيرفر
+  for (const file of files.slice(0, 8)) {
+    const filename = `academy-${crypto.randomBytes(12).toString("hex")}.webp`;
+    const buffer = await toWebp(file.buffer, 1200, 800, 80);
+    const url = await uploadToR2(`academies/${filename}`, buffer);
+    uploadedUrls.push(url);
   }
+  return uploadedUrls;
 };
 
-exports.uploadAcademyImage = createUploader("academies", "academy", 8).fields([
+const uploadSingleProofToR2 = async (file, folderName, prefix) => {
+  if (!file) return "";
+  const filename = `${prefix}-${crypto.randomBytes(12).toString("hex")}.webp`;
+  const buffer = await toWebp(file.buffer, 800, 1200, 75);
+  return uploadToR2(`${folderName}/${filename}`, buffer);
+};
+
+// لم نعد نحفظ ملفات على القرص، والرفع لـ R2 يتم بعد نجاح التحقق فقط
+const discardUpload = () => {};
+
+exports.uploadAcademyImage = createUploader(9).fields([
   { name: "images", maxCount: 8 },
   { name: "image", maxCount: 1 },
 ]);
-exports.uploadSiblingProof = createUploader("academy-proofs", "sibling").single(
-  "siblingProofImage",
-);
-exports.uploadAcademyPaymentProof = createUploader(
-  "academy-payments",
-  "ac-pay",
-).single("proofImage");
+exports.uploadSiblingProof = createUploader(1).single("siblingProofImage");
+exports.uploadAcademyPaymentProof = createUploader(1).single("proofImage");
 
 // --- دوال التحقق من عرض الإخوات (منع التلاعب بأسماء أصدقاء) ---
 const normalizeArabicWord = (word = "") =>
@@ -453,7 +439,7 @@ exports.createAcademy = catchAsync(async (req, res, next) => {
     };
   }
 
-  const uploadedImages = extractUploadedAcademyImages(req).slice(0, 8);
+  const uploadedImages = await uploadAcademyImagesToR2(req);
 
   const academy = await Academy.create({
     name,
@@ -577,7 +563,7 @@ exports.updateAcademy = catchAsync(async (req, res, next) => {
     };
   }
 
-  const newlyUploadedImages = extractUploadedAcademyImages(req);
+  const newlyUploadedImages = await uploadAcademyImagesToR2(req);
 
   if (req.body.existingImages !== undefined || newlyUploadedImages.length > 0) {
     let keptImages =
@@ -785,6 +771,10 @@ exports.subscribeToAcademy = catchAsync(async (req, res, next) => {
     pricing.dueNowOnline,
   );
 
+  const siblingProofImage = req.file
+    ? await uploadSingleProofToR2(req.file, "academy-proofs", "sibling")
+    : "";
+
   const subscription = await AcademySubscription.create({
     academy: academy._id,
     venue: academy.venue._id,
@@ -804,9 +794,7 @@ exports.subscribeToAcademy = catchAsync(async (req, res, next) => {
       useSiblingOffer && pricing.siblingDiscountAmount > 0,
     ),
     siblingDiscountAmount: pricing.siblingDiscountAmount,
-    siblingProofImage: req.file
-      ? `/uploads/academy-proofs/${req.file.filename}`
-      : "",
+    siblingProofImage,
     siblingVerificationStatus,
     trackingMode: academy.trackingMode,
     durationDays: academy.durationDays,
@@ -888,7 +876,11 @@ exports.submitAcademyPaymentProof = catchAsync(async (req, res, next) => {
   }
 
   if (req.file) {
-    payment.proofImage = `/uploads/academy-payments/${req.file.filename}`;
+    payment.proofImage = await uploadSingleProofToR2(
+      req.file,
+      "academy-payments",
+      "ac-pay",
+    );
   }
   if (typeof req.body.manualTransactionId === "string") {
     payment.manualTransactionId = req.body.manualTransactionId.slice(0, 100);
